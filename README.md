@@ -1,73 +1,42 @@
-# servo-frame-probe
+# 伺服链路回放 · Servo frame probe
 
-> **Why separate wire framing from host jitter**: On STM32/CAN-or-UART servo links (from Formula SAE drivetrains to tabletop actuators), dropped frames look identical to USB-serial polling jitter unless sequence-covered CRCs and host receive timestamps are logged cleanly. This repo gives both the 8+N binary frame parser (`CRC-16/CCITT-FALSE` over `seq..payload`) and a reproducible P50/P95/P99 jitter report generator.
+**为什么校验全部通过，控制日志里仍然少了一帧？** 假设上位机在回放关节伺服日志时，连续看到两条序号 1。即使两份数据的 CRC 都正确，也需要判断这条指令是否重复到达。
 
-**1 kHz 关节伺服回路的实时性与时延分解。**
-*1 kHz joint servo loop — jitter and end-to-end latency decomposition.*
+![8 个合成帧的序号诊断与独立合成计时样本的 P99 抖动](docs/link_audit.png)
 
-这个仓库解决一个具体问题：**你说「跑 1 kHz」，凭什么？**
-答案不是"我用了定时器"，而是三张表：周期抖动（P99）、端到端时延的四段分解、以及三种调度配置的对比。
+[逐帧诊断 JSON](docs/link_audit.json) · [帧协议](docs/protocol.md) · [序号审计](tools/sequence.py) · [回归测试](tests/test_sequence.py)
 
----
+## 如何读这段回放
 
-## 结果一览 / At a glance
+合成序列 `65534 → 65535 → 0 → 1 → 1 → 4 → 3 → 5` 的八帧都通过 CRC。序号从 65535 到 0 正常回绕，第二次出现 1 是重复。收到 4 时暂缺 2 和 3，随后 3 迟到。**记录结束时仍未看到 2**，仅凭日志无法断定原因。
 
-| 项 | 现在 |
+| 我实现的检查 | 输入与输出 |
 | --- | --- |
-| 帧格式 | `0xAA55` + seq + cmd + len + payload + CRC-16/CCITT-FALSE；CRC 覆盖 seq，可识别重复/乱序帧 |
-| 容错 | 接收端逐字节重同步：一帧坏掉不会废掉整条串流（单测覆盖垃圾前缀与截断尾帧） |
-| 测试 | 9 个单测：往返、CRC 失败、非法长度、流式重同步、frozen dataclass |
-| 度量 | `tools/jitter_report.py` 从原始 CSV 复算 jitter P50/P90/P99 与周期标准差 |
-| 待补 | STM32 1 kHz 双环固件、逻辑分析仪测点、CFS / SCHED_FIFO / PREEMPT_RT 三配置实测、端到端时延四段 |
+| [帧解析与重新同步](tools/frame.py) | 搜索帧头，检查长度和 CRC-16/CCITT-FALSE，坏帧后继续解析 |
+| [序号连续性](tools/sequence.py) | 用 16 位模运算识别回绕、重复、前向缺口与迟到。正好相差半圈时返回方向不明 |
+| [周期分析](tools/jitter_report.py) | 按目标周期计算绝对误差，输出 P50、P90、P99、最大值及计算时间 P99 |
 
----
+图下半部分独立使用 [合成 CSV](sample_jitter.csv)，共 15,000 个周期。`cfs`、`fifo` 和 `rt` 是[生成器](tools/make_sample_csv.py)中的三组噪声参数名。目标周期为 1 ms，未采集 STM32 或操作系统调度实测数据，也未测量端到端时延。
 
-## 目录 / Layout
-
-```
-servo-frame-probe/
-├── docs/protocol.md          # 帧格式（含 CRC16）与命令表
-├── tools/frame.py            # 帧编解码（可离线单测，无需硬件）
-├── tools/jitter_report.py    # CSV → P50/P90/P99 抖动表（Markdown）
-├── tools/make_sample_csv.py  # 生成示例数据（用于验证工具链）
-├── tests/test_frame.py       # 编解码往返 / CRC 失败 / 流式切帧
-└── firmware/                 # STM32 固件（待补：1 kHz TIM 中断 + 编码器 + PWM）
-```
-
-## 快速开始
+## 复现
 
 ```bash
-python tools/make_sample_csv.py            # 生成 sample_jitter.csv
-python tools/jitter_report.py sample_jitter.csv
-python -m pytest tests -q                  # 帧编解码单测
+python -m pip install pytest matplotlib
+python -m pytest tests -q
+python tools/jitter_report.py sample_jitter.csv --target-us 1000
+python -m tools.link_audit
 ```
 
-## 实验设计（要填的表）
+读取自己的离线二进制日志时，每个发送端、每次开机分别审计。
 
-| 配置 | 内核 | 调度 | 期望 jitter P99 | 实测 |
-| --- | --- | --- | --- | --- |
-| ① | Ubuntu 普通内核 | CFS（默认） | 数百 μs ~ ms | _待填_ |
-| ② | Ubuntu 普通内核 | `SCHED_FIFO` + `mlockall` | 几十 μs | _待填_ |
-| ③ | PREEMPT_RT 内核 | `SCHED_FIFO` + CPU 隔离 | 个位数 μs | _待填_ |
+```python
+from pathlib import Path
+from tools.frame import iter_frames
+from tools.sequence import audit
 
-端到端时延分解（面试必问）：
-
+for event in audit(iter_frames(Path("capture.bin").read_bytes())):
+    print(event.seq, event.status, event.skipped)
 ```
-编码器采样 → 总线传输 → 控制计算 → PWM 更新 → 机械响应
-  __ μs        __ μs       __ μs       __ μs       __ ms
-```
-
-## 状态
-
-- [x] 帧协议 + 编解码（含 CRC16）+ 单测
-- [x] jitter 报告工具（CSV → Markdown 表）
-- [ ] STM32 固件（1 kHz 位置-速度双环）
-- [ ] 逻辑分析仪测点（GPIO 翻转）+ 实测三配置对比
-- [ ] 端到端时延分解（四段）
-
-> 数据口径：所有数字由 `tools/jitter_report.py` 从原始 CSV 复算，README 不手填。
-> **仓库内的 `sample_jitter.csv` 是 `tools/make_sample_csv.py` 生成的合成数据**，只用于验证工具链；
-> 真实三配置对比要等固件上板后用逻辑分析仪采。上面那张表的实测列在拿到真实数据前保持"待填"。
 
 ## 相关
 

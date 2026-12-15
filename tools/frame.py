@@ -17,10 +17,9 @@ Design notes
 ------------
 * A constant header + CRC lets the receiver resynchronise after line noise
   instead of dropping every following frame.
-* CRC covers ``seq`` as well: a duplicated or reordered frame is detected
-  rather than silently accepted.
-* ``iter_frames`` is a byte-at-a-time state machine so the same parser works
-  on a serial stream and on a recorded log.
+* CRC protects the sequence field against corruption. Sequence history in
+  tools.sequence detects duplicates, gaps and late arrivals separately.
+* iter_frames scans a complete recording and skips incomplete tails.
 """
 
 from __future__ import annotations

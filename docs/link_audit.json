@@ -1,0 +1,52 @@
+{
+  "synthetic": true,
+  "stream_hex": "aa55feff7f00d36eaa55ffff7f006718aa5500007f00a79caa5501007f0013eaaa5501007f0013eaaa5504007f005656aa5503007f007b07aa5505007f00e220",
+  "events": [
+    {
+      "seq": 65534,
+      "status": "start",
+      "skipped": 0
+    },
+    {
+      "seq": 65535,
+      "status": "ok",
+      "skipped": 0
+    },
+    {
+      "seq": 0,
+      "status": "wrap",
+      "skipped": 0
+    },
+    {
+      "seq": 1,
+      "status": "ok",
+      "skipped": 0
+    },
+    {
+      "seq": 1,
+      "status": "duplicate",
+      "skipped": 0
+    },
+    {
+      "seq": 4,
+      "status": "gap",
+      "skipped": 2
+    },
+    {
+      "seq": 3,
+      "status": "late",
+      "skipped": 0
+    },
+    {
+      "seq": 5,
+      "status": "ok",
+      "skipped": 0
+    }
+  ],
+  "target_us": 1000,
+  "p99_abs_jitter_us": {
+    "cfs": 461.7080000000002,
+    "fifo": 62.90100000000011,
+    "rt": 7.400999999999999
+  }
+}

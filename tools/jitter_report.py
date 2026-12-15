@@ -55,12 +55,12 @@ def report(path: str, target_us: float) -> str:
         jitter = [abs(p - target_us) for p in data['period']]
         calc = data['calc'] or [0.0]
         lines.append(
-            f'| {config} | {len(jitter)} | {percentile(jitter, 50):.1f} µs | '
-            f'{percentile(jitter, 90):.1f} µs | {percentile(jitter, 99):.1f} µs | '
-            f'{max(jitter):.1f} µs | {percentile(calc, 99):.1f} µs |'
+            f'| {config} | {len(jitter)} | {percentile(jitter, 50):.1f} μs | '
+            f'{percentile(jitter, 90):.1f} μs | {percentile(jitter, 99):.1f} μs | '
+            f'{max(jitter):.1f} μs | {percentile(calc, 99):.1f} μs |'
         )
     spread = ', '.join(
-        f'{c}: σ={statistics.pstdev(d["period"]):.1f} µs' for c, d in groups.items()
+        f'{c}: σ={statistics.pstdev(d["period"]):.1f} μs' for c, d in groups.items()
     )
     return '\n'.join(lines) + f'\n\n周期标准差 — {spread}\n'
 
