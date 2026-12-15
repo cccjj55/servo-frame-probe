@@ -48,7 +48,7 @@ def load(path: str) -> "OrderedDict[str, Dict[str, List[float]]]":
 def report(path: str, target_us: float) -> str:
     groups = load(path)
     lines = [
-        '| 配置 | n | jitter P50 | jitter P90 | jitter P99 | jitter max | calc P99 |',
+        '| Configuration | n | jitter P50 | jitter P90 | jitter P99 | jitter max | calc P99 |',
         '| --- | --- | --- | --- | --- | --- | --- |',
     ]
     for config, data in groups.items():
@@ -62,7 +62,7 @@ def report(path: str, target_us: float) -> str:
     spread = ', '.join(
         f'{c}: σ={statistics.pstdev(d["period"]):.1f} μs' for c, d in groups.items()
     )
-    return '\n'.join(lines) + f'\n\n周期标准差 — {spread}\n'
+    return '\n'.join(lines) + f'\n\nCycle standard deviation ({spread})\n'
 
 
 def main() -> None:

@@ -1,49 +1,47 @@
-# 上位机 ↔ 控制器 帧协议
+# Servo frame protocol
 
-固定 8 + N 字节，小端。选这种格式的原因：**接收端能重新同步**，而不是错一帧就整条流报废。
+Each little-endian frame occupies 8 bytes plus the payload. The fixed header lets a receiver resume scanning after corruption.
 
+```text
+Offset  Bytes  Field
+0       2      Header = 0xAA 0x55
+2       2      Sequence number, uint16 with wraparound
+4       1      Command, uint8
+5       1      Payload length N, uint8 (0 to 32)
+6       N      Payload
+6+N     2      CRC-16/CCITT-FALSE covering the sequence number through the payload
 ```
-offset  size  field
-0       2     header = 0xAA 0x55
-2       2     seq    uint16（回绕）
-4       1     cmd    uint8
-5       1     len    uint8（payload 0..32）
-6       len   payload
-6+len   2     crc16  CRC-16/CCITT-FALSE，覆盖 seq..payload
-```
 
-## 为什么 CRC 覆盖 seq
+## Sequence validation
 
-CRC 用于检出包含序号在内的比特错误。完整重发仍会通过 CRC。
-`tools.sequence.audit` 按单发送端、单会话处理已通过校验的帧。令
-`d = (seq - high) % 65536`，其中 `high` 表示最新前向位置。
+The CRC detects bit errors in the protected fields, including the sequence number. An intact retransmission still passes the CRC.
 
-| d | 事件 |
+[`tools.sequence.audit`](../tools/sequence.py) tracks CRC-validated frames from a single sender during one session. It computes `d = (seq - high) % 65536` relative to the latest forward position `high`.
+
+| Delta | Interpretation |
 | --- | --- |
-| 0 | 已见序号重复 |
-| 1 | 正常前进，65535 → 0 标记为回绕 |
-| 2–32767 | 前向跳号，记录当时缺少的 d−1 个位置 |
-| 32768 | 无法确定方向，保持原位置 |
-| 32769–65535 | 回看最近半圈，已见为重复，未见为迟到 |
+| 0 | Duplicate of the latest forward sequence number |
+| 1 | Normal progress, with 65535 → 0 marked as a wrap |
+| 2–32767 | Forward gap with `d - 1` positions missing at the time of arrival |
+| 32768 | Ambiguous direction, leaving the position unchanged |
+| 32769–65535 | Look back over the previous half-cycle. A previously seen position is a duplicate. An unseen one is late. |
 
-前向跳号可能被后续迟到帧补齐。若设备重启、更换发送端或间隔超过半圈，请重新开始一次审计。
+A late arrival may fill an earlier gap. Restart the audit after a reboot, a change of sender or a break longer than half the sequence space.
 
-## 命令表
+## Commands
 
-| cmd | 名称 | payload | 方向 |
+| ID | Command | Payload | Direction |
 | --- | --- | --- | --- |
-| 0x01 | `SET_TARGET` | f32 目标位置 [rad] | 上位机 → 控制器 |
-| 0x02 | `SET_GAINS` | f32 kp, f32 ki, f32 kd | 上位机 → 控制器 |
-| 0x03 | `SET_MODE` | u8（0 idle / 1 position / 2 velocity） | 上位机 → 控制器 |
-| 0x10 | `TELEMETRY` | f32 pos, f32 vel, f32 iq | 控制器 → 上位机 |
-| 0x7F | `NOP` | — | 双向，用于保活与链路自检 |
+| 0x01 | `SET_TARGET` | f32 target position (rad) | Host to controller |
+| 0x02 | `SET_GAINS` | f32 kp, f32 ki, f32 kd | Host to controller |
+| 0x03 | `SET_MODE` | u8 (0 idle, 1 position, 2 velocity) | Host to controller |
+| 0x10 | `TELEMETRY` | f32 pos, f32 vel, f32 iq | Controller to host |
+| 0x7F | `NOP` | Empty | Both directions for keepalive and link checks |
 
-## 带宽预算
+## Bandwidth budget
 
-若每帧携带 12 字节载荷，目标 1 kHz 下需要 20 kB/s 单向有效吞吐。
-115200 baud 的 8N1 串口理论上约为 11.52 kB/s，无法满足该示例预算。此处未测实际吞吐。
+A 12-byte payload produces a 20-byte frame. At 1 kHz, one direction requires 20 kB/s. A 115200-baud 8N1 serial link offers at most 11.52 kB/s, below this target. Both figures are theoretical.
 
-## 解析边界
+## Parser limits
 
-`iter_frames` 扫描完整的字节记录。遇到无效头、非法长度或 CRC 不匹配时从下一字节继续搜索。
-末尾不完整的帧会被跳过。分块读取时由调用方保存跨块数据。
+[`iter_frames`](../tools/frame.py) scans a complete byte record. If the header, length or CRC is invalid, the parser resumes one byte later. It skips incomplete trailing frames. Callers reading in chunks must buffer partial frames across chunk boundaries.
